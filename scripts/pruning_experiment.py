@@ -271,14 +271,12 @@ class PruningModelWrapper:
         self.last_first_layer_visual = first_layer_visual
         self.last_last_layer_visual = last_layer_visual
         
-        # Generate using the parent model's generate method
-        # We need to call the underlying LlamaForCausalLM's generate, not LlavaLlamaForCausalLM's
-        # because the latter doesn't support inputs_embeds
+        # Generate output text
+        # Since LlavaLlamaForCausalLM.generate doesn't support inputs_embeds directly,
+        # we use the underlying model's generate capability through the grandparent class
         with torch.inference_mode():
-            # Use the base LlamaForCausalLM generate method
-            from transformers import LlamaForCausalLM
-            output_ids = LlamaForCausalLM.generate(
-                self.model,
+            # Access the generate method from PreTrainedModel which does support inputs_embeds
+            output_ids = super(type(self.model), self.model).generate(
                 inputs_embeds=new_input_embeds,
                 attention_mask=attention_mask,
                 do_sample=temperature > 0,
@@ -326,14 +324,8 @@ def run_experiment(args):
     
     # Token counts to experiment with (576 to 20, interval 10)
     # Generate: 576, 570, 560, 550, ..., 30, 20
-    token_counts = []
-    current = 576
-    while current >= 20:
-        token_counts.append(current)
-        if current == 576:
-            current = 570  # First step: 576 -> 570
-        else:
-            current -= 10
+    # First step is 576 -> 570, then regular 10-step intervals
+    token_counts = [576] + list(range(570, 19, -10))
     
     print(f"Token counts to evaluate: {token_counts}")
     
@@ -373,7 +365,7 @@ def run_experiment(args):
                     
                 image = Image.open(image_path)
                 image_tensor = process_images([image], image_processor, model.config)[0]
-                images = image_tensor.unsqueeze(0).half().cuda()
+                images = image_tensor.unsqueeze(0).half().to(model.device)
                 image_sizes = [image.size]
                 
                 if getattr(model.config, 'mm_use_im_start_end', False):
@@ -394,7 +386,7 @@ def run_experiment(args):
             
             input_ids = tokenizer_image_token(
                 prompt, tokenizer, IMAGE_TOKEN_INDEX, return_tensors='pt'
-            ).unsqueeze(0).cuda()
+            ).unsqueeze(0).to(model.device)
             
             # Generate with pruning
             try:
